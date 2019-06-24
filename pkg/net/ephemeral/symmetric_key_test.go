@@ -1,14 +1,9 @@
 package ephemeral
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
 	"fmt"
-	"io"
 	"reflect"
 	"testing"
-
-	"github.com/keep-network/keep-core/pkg/secret"
 )
 
 func TestEncryptDecrypt(t *testing.T) {
@@ -92,10 +87,15 @@ func TestGracefullyHandleBrokenCipher(t *testing.T) {
 }
 
 func newEcdhSymmetricKey() (*SymmetricEcdhKey, error) {
-	var bytes [sha256.Size]byte
-	if _, err := io.ReadFull(rand.Reader, bytes[:]); err != nil {
+	keyPair1, err := GenerateKeyPair()
+	if err != nil {
 		return nil, err
 	}
 
-	return &SymmetricEcdhKey{secret.NewSecret(bytes)}, nil
+	keyPair2, err := GenerateKeyPair()
+	if err != nil {
+		return nil, err
+	}
+
+	return keyPair1.PrivateKey.Ecdh(keyPair2.PublicKey), nil
 }
