@@ -69,7 +69,6 @@ spec:
         volumeMounts:
           - name: electrumx-server-data
             mountPath: /mnt/electrum/data
- #       command: []
       volumes:
       - name: electrumx-server-data
         persistentVolumeClaim:
