@@ -1,0 +1,30 @@
+[ethereum]
+  URL = "https://ropsten.infura.io/v3/59fb36a36fa4474b890c13dd30038be5"
+  URLRPC = "https://ropsten.infura.io/v3/59fb36a36fa4474b890c13dd30038be5"
+
+  [ethereum.account]
+    Address = "0x75353501e93ca9c9f48cb8ae82a7a218f1483267"
+    KeyFile = "/mnt/keep-client/config/eth_account_keyfile"
+
+  [ethereum.ContractAddresses]
+    # Hex-encoded address of KeepRandomBeaconOperator contract
+    KeepRandomBeaconOperator = "0x5Fb87812C312557f4F714093d71235316Eaf4582"
+    # TokenStaking
+    TokenStaking = "0x09D3e8E6300B4FC9f6B477F948c5532461bd8dAd"
+    # Hex-encoded address of KeepRandomBeaconService contract. Only needed
+    # in cases where the client's utility functions will be used (e.g., the
+    # relay subcommand).
+    KeepRandomBeaconService = "0x40e6f6060708A48F01eDFEe7EF2D5964a132A0Ee"
+
+[LibP2P]
+  Peers = []
+  Port = 3919
+  # AnnouncedAddresses:
+  # Leaving AnnouncedAddresses empty will set a default address to be
+  # announced to the network.  The default address will vary by deploy
+  # conditions.  Set AnnouncedAddresses if you have known external IPs
+  # or DNS entries you want to route traffic through.
+  AnnouncedAddresses = []
+
+[Storage]
+  DataDir = "/mnt/keep-client/data"
