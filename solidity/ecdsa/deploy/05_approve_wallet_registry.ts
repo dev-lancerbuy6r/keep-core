@@ -14,16 +14,9 @@ const func: DeployFunction = async (hre: HardhatRuntimeEnvironment) => {
     "approveApplication",
     WalletRegistry.address
   )
-
-  await execute(
-    "ReimbursementPool",
-    { from: deployer },
-    "authorize",
-    WalletRegistry.address
-  )
 }
 
 export default func
 
 func.tags = ["WalletRegistryApprove"]
-func.dependencies = ["TokenStaking", "ReimbursementPool", "WalletRegistry"]
+func.dependencies = ["TokenStaking", "WalletRegistry"]
