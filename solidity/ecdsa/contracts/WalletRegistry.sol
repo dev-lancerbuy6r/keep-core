@@ -32,12 +32,18 @@ import "@keep-network/random-beacon/contracts/Governable.sol";
 import "@threshold-network/solidity-contracts/contracts/staking/IApplication.sol";
 import "@threshold-network/solidity-contracts/contracts/staking/IStaking.sol";
 
+// TODO: We used RC version of @openzeppelin/contracts-upgradeable to use `reinitializer`
+// in upgrades. We should revisit this part before mainnet deployment and use
+// a final release package if it's ready.
+import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+
 contract WalletRegistry is
     IWalletRegistry,
     IRandomBeaconConsumer,
     IApplication,
     Governable,
-    Reimbursable
+    Reimbursable,
+    Initializable
 {
     using Authorization for Authorization.Data;
     using DKG for DKG.Data;
@@ -78,14 +84,27 @@ contract WalletRegistry is
     uint256 internal _dkgResultSubmissionGas;
 
     /// @notice Gas that is meant to balance the DKG result approval's overall
-    ///         cost. It can be updated by the governace based on the current
+    ///         cost. It can be updated by the governance based on the current
     ///         market conditions.
     uint256 internal _dkgResultApprovalGasOffset;
 
     /// @notice Gas that is meant to balance the notification of an operator
-    ///         inactivity. It can be updated by the governace based on the
+    ///         inactivity. It can be updated by the governance based on the
     ///         current market conditions.
     uint256 internal _notifyOperatorInactivityGasOffset;
+
+    /// @notice Gas that is meant to balance the notification of a seed for DKG
+    ///         delivery timeout. It can be updated by the governance based on the
+    ///         current market conditions.
+    uint256 internal _notifySeedTimeoutGasOffset;
+
+    /// @notice Gas that is meant to balance the notification of a DKG protocol
+    ///         execution timeout. It can be updated by the governance based on the
+    ///         current market conditions.
+    /// @dev The value is subtracted for the refundable gas calculation, as the
+    ///      DKG timeout notification transaction recovers some gas when cleaning
+    ///      up the storage.
+    uint256 internal _notifyDkgTimeoutNegativeGasOffset;
 
     /// @notice Stores current operator inactivity claim nonce for the given
     ///         wallet signing group. Each claim is made with a unique nonce
@@ -98,7 +117,9 @@ contract WalletRegistry is
 
     // External dependencies
 
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     SortitionPool public immutable sortitionPool;
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     IStaking public immutable staking;
     IRandomBeacon public randomBeacon;
 
@@ -170,7 +191,9 @@ contract WalletRegistry is
     event GasParametersUpdated(
         uint256 dkgResultSubmissionGas,
         uint256 dkgResultApprovalGasOffset,
-        uint256 notifyOperatorInactivityGasOffset
+        uint256 notifyOperatorInactivityGasOffset,
+        uint256 notifySeedTimeoutGasOffset,
+        uint256 notifyDkgTimeoutNegativeGasOffset
     );
 
     event RandomBeaconUpgraded(address randomBeacon);
@@ -244,15 +267,22 @@ contract WalletRegistry is
         _;
     }
 
-    constructor(
-        SortitionPool _sortitionPool,
-        IStaking _staking,
+    /// @dev Used to initialize immutable variables only, use `initialize` function
+    ///      for upgradable contract initialization on deployment.
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor(SortitionPool _sortitionPool, IStaking _staking) {
+        sortitionPool = _sortitionPool;
+        staking = _staking;
+
+        _disableInitializers();
+    }
+
+    /// @dev Initializes upgradable contract on deployment.
+    function initialize(
         DKGValidator _ecdsaDkgValidator,
         IRandomBeacon _randomBeacon,
         ReimbursementPool _reimbursementPool
-    ) {
-        sortitionPool = _sortitionPool;
-        staking = _staking;
+    ) external initializer {
         randomBeacon = _randomBeacon;
         reimbursementPool = _reimbursementPool;
 
@@ -302,7 +332,7 @@ contract WalletRegistry is
         //
         // With these parameters, the happy path takes no more than 104 hours.
         // In practice, it should take about 48 hours (just the challenge time).
-        dkg.init(_sortitionPool, _ecdsaDkgValidator);
+        dkg.init(sortitionPool, _ecdsaDkgValidator);
         dkg.setSeedTimeout(11_520);
         dkg.setResultChallengePeriodLength(11_520);
         dkg.setResultSubmissionTimeout(100 * 20);
@@ -311,9 +341,11 @@ contract WalletRegistry is
         // Gas parameters were adjusted based on Ethereum state in April 2022.
         // If the cost of EVM opcodes change over time, these parameters will
         // have to be updated.
-        _dkgResultSubmissionGas = 275_000;
-        _dkgResultApprovalGasOffset = 65_000;
-        _notifyOperatorInactivityGasOffset = 85_000;
+        _dkgResultSubmissionGas = 290_000;
+        _dkgResultApprovalGasOffset = 72_000;
+        _notifyOperatorInactivityGasOffset = 93_000;
+        _notifySeedTimeoutGasOffset = 7_250;
+        _notifyDkgTimeoutNegativeGasOffset = 2_300;
     }
 
     /// @notice Withdraws application rewards for the given staking provider.
@@ -596,19 +628,29 @@ contract WalletRegistry is
     /// @param dkgResultApprovalGasOffset New DKG result approval gas offset
     /// @param notifyOperatorInactivityGasOffset New operator inactivity
     ///        notification gas offset
+    /// @param notifySeedTimeoutGasOffset New seed for DKG delivery timeout
+    ///        notification gas offset
+    /// @param notifyDkgTimeoutNegativeGasOffset New DKG timeout notification gas
+    ///        offset
     function updateGasParameters(
         uint256 dkgResultSubmissionGas,
         uint256 dkgResultApprovalGasOffset,
-        uint256 notifyOperatorInactivityGasOffset
+        uint256 notifyOperatorInactivityGasOffset,
+        uint256 notifySeedTimeoutGasOffset,
+        uint256 notifyDkgTimeoutNegativeGasOffset
     ) external onlyGovernance {
         _dkgResultSubmissionGas = dkgResultSubmissionGas;
         _dkgResultApprovalGasOffset = dkgResultApprovalGasOffset;
         _notifyOperatorInactivityGasOffset = notifyOperatorInactivityGasOffset;
+        _notifySeedTimeoutGasOffset = notifySeedTimeoutGasOffset;
+        _notifyDkgTimeoutNegativeGasOffset = notifyDkgTimeoutNegativeGasOffset;
 
         emit GasParametersUpdated(
             dkgResultSubmissionGas,
             dkgResultApprovalGasOffset,
-            notifyOperatorInactivityGasOffset
+            notifyOperatorInactivityGasOffset,
+            _notifySeedTimeoutGasOffset,
+            _notifyDkgTimeoutNegativeGasOffset
         );
     }
 
@@ -713,13 +755,30 @@ contract WalletRegistry is
     /// @notice Notifies about seed for DKG delivery timeout. It is expected
     ///         that a seed is delivered by the Random Beacon as a relay entry in a
     ///         callback function.
-    function notifySeedTimeout() external refundable(msg.sender) {
+    function notifySeedTimeout() external {
+        uint256 gasStart = gasleft();
+
         dkg.notifySeedTimeout();
+
+        reimbursementPool.refund(
+            (gasStart - gasleft()) + _notifySeedTimeoutGasOffset,
+            msg.sender
+        );
     }
 
     /// @notice Notifies about DKG timeout.
-    function notifyDkgTimeout() external refundable(msg.sender) {
+    function notifyDkgTimeout() external {
+        uint256 gasStart = gasleft();
+
         dkg.notifyDkgTimeout();
+
+        // Note that the offset is subtracted as it is expected that the cleanup
+        // performed on DKG timeout notification removes data from the storage
+        // which is recovering gas for the transaction.
+        reimbursementPool.refund(
+            (gasStart - gasleft()) - _notifyDkgTimeoutNegativeGasOffset,
+            msg.sender
+        );
     }
 
     /// @notice Challenges DKG result. If the submitted result is proved to be
@@ -1187,20 +1246,30 @@ contract WalletRegistry is
     ///         governace based on the current market conditions.
     /// @return notifyOperatorInactivityGasOffset Gas that is meant to balance
     ///         the notification of an operator inactivity. It can be updated by
-    ///         the governace based on the current market conditions.
+    ///         the governance based on the current market conditions.
+    /// @return notifySeedTimeoutGasOffset Gas that is meant to balance the
+    ///         notification of a seed for DKG delivery timeout. It can be updated
+    ///         by the governance based on the current market conditions.
+    /// @return notifyDkgTimeoutNegativeGasOffset Gas that is meant to balance
+    ///         the notification of a DKG protocol execution timeout. It can be
+    ///         updated by the governance based on the current market conditions.
     function gasParameters()
         external
         view
         returns (
             uint256 dkgResultSubmissionGas,
             uint256 dkgResultApprovalGasOffset,
-            uint256 notifyOperatorInactivityGasOffset
+            uint256 notifyOperatorInactivityGasOffset,
+            uint256 notifySeedTimeoutGasOffset,
+            uint256 notifyDkgTimeoutNegativeGasOffset
         )
     {
         return (
             _dkgResultSubmissionGas,
             _dkgResultApprovalGasOffset,
-            _notifyOperatorInactivityGasOffset
+            _notifyOperatorInactivityGasOffset,
+            _notifySeedTimeoutGasOffset,
+            _notifyDkgTimeoutNegativeGasOffset
         );
     }
 }
